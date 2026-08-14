@@ -13,13 +13,14 @@ import (
 )
 
 var (
-	host  = flag.String("host", ":9999", "<host:port>")
-	cert  = flag.String("cert", "", "proxy cert path")
-	key   = flag.String("key", "", "proxy cert key path")
-	ca    = flag.String("ca", "", "CA path")
-	caKey = flag.String("cakey", "", "CA key path")
-	user  = flag.String("user", "", "proxy user name")
-	pass  = flag.String("pass", "", "proxy password")
+	host     = flag.String("host", ":9999", "<host:port>")
+	cert     = flag.String("cert", "", "proxy cert path")
+	key      = flag.String("key", "", "proxy cert key path")
+	clientCA = flag.String("client-ca", "", "client CA path for mutual TLS")
+	ca       = flag.String("ca", "", "CA path")
+	caKey    = flag.String("cakey", "", "CA key path")
+	user     = flag.String("user", "", "proxy user name")
+	pass     = flag.String("pass", "", "proxy password")
 
 	brotli = flag.Int("brotli", 6, "Brotli compression level (0-11)")
 	jpeg   = flag.Int("jpeg", 50, "jpeg quality (1-100, 0 to disable)")
@@ -40,6 +41,9 @@ func main() {
 
 	if (*cert == "") != (*key == "") {
 		log.Fatalln("must specify both certificate and key")
+	}
+	if *clientCA != "" && *cert == "" {
+		log.Fatalln("client CA requires proxy certificate and key")
 	}
 
 	if *ca != "" {
@@ -94,7 +98,7 @@ func main() {
 
 	var err error
 	if *cert != "" {
-		err = p.StartTLS(*host, *cert, *key)
+		err = p.StartTLS(*host, *cert, *key, *clientCA)
 	} else {
 		err = p.Start(*host)
 	}

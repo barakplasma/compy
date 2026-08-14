@@ -82,8 +82,24 @@ func (p *Proxy) Start(host string) error {
 	return http.ListenAndServe(host, p)
 }
 
-func (p *Proxy) StartTLS(host, cert, key string) error {
-	return http.ListenAndServeTLS(host, cert, key, p)
+func (p *Proxy) StartTLS(host, cert, key, clientCA string) error {
+	server := &http.Server{Addr: host, Handler: p}
+	if clientCA != "" {
+		pem, err := ioutil.ReadFile(clientCA)
+		if err != nil {
+			return err
+		}
+		clientRoots := x509.NewCertPool()
+		if !clientRoots.AppendCertsFromPEM(pem) {
+			return errors.New("failed to parse client CA certificate")
+		}
+		server.TLSConfig = &tls.Config{
+			ClientAuth: tls.RequireAndVerifyClientCert,
+			ClientCAs:  clientRoots,
+			MinVersion: tls.VersionTLS12,
+		}
+	}
+	return server.ListenAndServeTLS(cert, key)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
