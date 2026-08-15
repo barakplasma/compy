@@ -223,7 +223,7 @@ type ImageTranscoder struct {
 
 Acquire `gate` around decode/export. Read at most `MaxInputBytes+1`; when exceeded, write the buffered prefix then stream the remaining reader unchanged. Retain a complete bounded original until candidate selection finishes.
 
-- [ ] Load with `vips.NewImageFromBuffer`, defer `Close`, and inspect `Metadata`, `HasAlpha`, `Pages`, and `PageHeight`. Use checked unsigned multiplication for width × page height × pages; pass through non-positive, overflowing, or over-limit dimensions.
+- [ ] Load with `vips.LoadImageFromBuffer` using `ImportParams.NumPages = -1`, defer `Close`, and inspect `Metadata`, `HasAlpha`, `Pages`, and `PageHeight`. `NewImageFromBuffer` loads only the first frame, so it cannot preserve animation. Use checked unsigned multiplication for width × page height × pages; pass through non-positive, overflowing, or over-limit dimensions.
 
 - [ ] Select the first configured, accepted, compatible type. Alpha permits AVIF/WebP/PNG/GIF. Multiple pages require an exporter that preserves pages, excluding JPEG and PNG. Opaque single-frame input permits all configured types.
 
@@ -231,7 +231,7 @@ Acquire `gate` around decode/export. Read at most `MaxInputBytes+1`; when exceed
 
 If export fails or candidate length is not smaller, restore original representation headers and write the original. If transformed, set selected media type and delete `Content-Length`, `ETag`, `Last-Modified`, `Content-MD5`, and `Content-Encoding` before writing.
 
-- [ ] Configure govips pipe-read and scratch thresholds at or below Compy's limits as defense in depth; Compy's byte/pixel/gate checks remain authoritative.
+- [ ] Configure govips' pipe-read threshold at or below Compy's input limit as defense in depth. Configure the scratch threshold before libvips starts, operationally in Task 9; Compy's byte/pixel/gate checks remain authoritative.
 
 - [ ] Verify and commit:
 
@@ -388,10 +388,11 @@ systemctl is-active compy
 systemctl is-enabled compy
 ```
 
-- [ ] Add exactly this under `[Service]`, then validate:
+- [ ] Add exactly these conservative resource limits under `[Service]`, then validate. `VIPS_DISC_THRESHOLD` must be present before Compy starts because loading image configuration initializes libvips.
 
 ```ini
 Environment=MALLOC_ARENA_MAX=2
+Environment=VIPS_DISC_THRESHOLD=67108864
 ```
 
 ```bash
