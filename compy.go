@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/signal"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/barnacs/compy/proxy"
 	tc "github.com/barnacs/compy/transcoder"
+	"github.com/davidbyttow/govips/v2/vips"
 )
 
 var (
@@ -22,29 +24,47 @@ var (
 	user     = flag.String("user", "", "proxy user name")
 	pass     = flag.String("pass", "", "proxy password")
 
-	brotli = flag.Int("brotli", 6, "Brotli compression level (0-11)")
-	jpeg   = flag.Int("jpeg", 50, "jpeg quality (1-100, 0 to disable)")
-	gif    = flag.Bool("gif", true, "transcode gifs into static images")
-	gzip   = flag.Int("gzip", 6, "gzip compression level (0-9)")
-	png    = flag.Bool("png", true, "transcode png")
-	minify = flag.Bool("minify", false, "minify css/html/js - WARNING: tends to break the web")
+	brotli          = flag.Int("brotli", 6, "Brotli compression level (0-11)")
+	gzip            = flag.Int("gzip", 6, "gzip compression level (0-9)")
+	imageConfigPath = flag.String("image-config", "", "path to govips image configuration JSON")
+	minify          = flag.Bool("minify", false, "minify css/html/js - WARNING: tends to break the web")
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatalln(err)
+	}
+}
+
+func run() error {
 	flag.Parse()
 
-	p := proxy.New(*host, *cert)
-
 	if (*ca == "") != (*caKey == "") {
-		log.Fatalln("must specify both CA certificate and key")
+		return fmt.Errorf("must specify both CA certificate and key")
 	}
 
 	if (*cert == "") != (*key == "") {
-		log.Fatalln("must specify both certificate and key")
+		return fmt.Errorf("must specify both certificate and key")
 	}
 	if *clientCA != "" && *cert == "" {
-		log.Fatalln("client CA requires proxy certificate and key")
+		return fmt.Errorf("client CA requires proxy certificate and key")
 	}
+
+	if err := vips.Startup(nil); err != nil {
+		return fmt.Errorf("start libvips: %w", err)
+	}
+	defer vips.Shutdown()
+
+	imageConfig := tc.DefaultImageConfig()
+	var err error
+	if *imageConfigPath != "" {
+		imageConfig, err = tc.LoadImageConfig(*imageConfigPath)
+		if err != nil {
+			return fmt.Errorf("load image configuration: %w", err)
+		}
+	}
+
+	p := proxy.New(*host, *cert)
 
 	if *ca != "" {
 		if err := p.EnableMitm(*ca, *caKey); err != nil {
@@ -54,19 +74,16 @@ func main() {
 
 	// TODO: require cert and key?
 	if (*user == "") != (*pass == "") {
-		log.Fatalln("must specify both user and pass")
+		return fmt.Errorf("must specify both user and pass")
 	} else {
 		p.SetAuthentication(*user, *pass)
 	}
 
-	if *jpeg != 0 {
-		p.AddTranscoder("image/jpeg", tc.NewJpeg(*jpeg))
-	}
-	if *gif {
-		p.AddTranscoder("image/gif", &tc.Gif{})
-	}
-	if *png {
-		p.AddTranscoder("image/png", &tc.Png{})
+	imageTranscoder := tc.NewImageTranscoder(imageConfig)
+	for _, mediaType := range []string{
+		"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/avif", "image/heif",
+	} {
+		p.AddTranscoder(mediaType, imageTranscoder)
 	}
 
 	var ttc proxy.Transcoder
@@ -83,24 +100,22 @@ func main() {
 	p.AddTranscoder("application/x-javascript", ttc)
 
 	c := make(chan os.Signal, 2)
-	signal.Notify(c, os.Interrupt)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for range c {
 			read := atomic.LoadUint64(&p.ReadCount)
 			written := atomic.LoadUint64(&p.WriteCount)
 			log.Printf("compy exiting, total transcoded: %d -> %d (%3.1f%%)",
 				read, written, float64(written)/float64(read)*100)
+			vips.Shutdown()
 			os.Exit(0)
 		}
 	}()
 
 	log.Printf("compy listening on %s", *host)
 
-	var err error
 	if *cert != "" {
-		err = p.StartTLS(*host, *cert, *key, *clientCA)
-	} else {
-		err = p.Start(*host)
+		return p.StartTLS(*host, *cert, *key, *clientCA)
 	}
-	log.Fatalln(err)
+	return p.Start(*host)
 }

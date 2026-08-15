@@ -6,21 +6,31 @@ import (
 	"bytes"
 	gzipp "compress/gzip"
 	"encoding/base64"
-	gifp "image/gif"
+	"image"
+	"image/color"
 	jpegp "image/jpeg"
-	pngp "image/png"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"testing"
 
 	"github.com/ahmetb/go-httpbin"
 	"github.com/barnacs/compy/proxy"
 	tc "github.com/barnacs/compy/transcoder"
-	"github.com/chai2010/webp"
+	"github.com/davidbyttow/govips/v2/vips"
 	brotlidec "gopkg.in/kothar/brotli-go.v0/dec"
 )
+
+func TestMain(m *testing.M) {
+	if err := vips.Startup(nil); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	vips.Shutdown()
+	os.Exit(code)
+}
 
 func Test(t *testing.T) {
 	TestingT(t)
@@ -38,9 +48,12 @@ func (s *CompyTest) SetUpSuite(c *C) {
 	s.server = httptest.NewServer(httpbin.GetMux())
 
 	s.proxy = proxy.New("localhost"+*host, "")
-	s.proxy.AddTranscoder("image/gif", &tc.Gif{})
-	s.proxy.AddTranscoder("image/jpeg", tc.NewJpeg(50))
-	s.proxy.AddTranscoder("image/png", &tc.Png{})
+	imageTranscoder := tc.NewImageTranscoder(tc.DefaultImageConfig())
+	for _, mediaType := range []string{
+		"image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/avif", "image/heif",
+	} {
+		s.proxy.AddTranscoder(mediaType, imageTranscoder)
+	}
 	s.proxy.AddTranscoder("text/html", &tc.Zip{&tc.Identity{}, *brotli, *gzip, true})
 	go func() {
 		err := s.proxy.Start(*host)
@@ -115,117 +128,73 @@ func (s *CompyTest) TestBrotli(c *C) {
 	c.Assert(err, IsNil)
 }
 
-func (s *CompyTest) TestGif(c *C) {
-	resp, err := http.Get(s.server.URL + "/image/gif")
-	c.Assert(err, IsNil)
-	uncompressedLength, err := new(bytes.Buffer).ReadFrom(resp.Body)
-	c.Assert(err, IsNil)
-	resp.Body.Close()
-
-	resp, err = s.client.Get(s.server.URL + "/image/gif")
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/gif")
-
-	_, err = gifp.Decode(resp.Body)
-	c.Assert(err, IsNil)
-	compressedLength := resp.ContentLength
-	c.Assert(uncompressedLength > compressedLength, Equals, true)
+func (s *CompyTest) TestGovipsImageNegotiation(c *C) {
+	original := testJPEG(c)
+	response, body := s.getImage(c, original, "image/jpeg", "image/webp,image/jpeg")
+	c.Assert(response.StatusCode, Equals, http.StatusOK)
+	c.Assert(response.Header.Get("Content-Type"), Equals, "image/webp")
+	c.Assert(bytes.Equal(body, original), Equals, false)
+	assertVipsImage(c, body)
 }
 
-func (s *CompyTest) TestGifToWebP(c *C) {
-	req, err := http.NewRequest("GET", s.server.URL+"/image/gif", nil)
-	c.Assert(err, IsNil)
-	req.Header.Add("Accept", "image/webp")
-
-	resp, err := s.client.Do(req)
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/webp")
-
-	_, err = webp.Decode(resp.Body)
-	c.Assert(err, IsNil)
+func (s *CompyTest) TestGovipsImageJpgAlias(c *C) {
+	original := testJPEG(c)
+	response, body := s.getImage(c, original, "image/jpg", "image/webp")
+	c.Assert(response.StatusCode, Equals, http.StatusOK)
+	c.Assert(response.Header.Get("Content-Type"), Equals, "image/webp")
+	c.Assert(bytes.Equal(body, original), Equals, false)
+	assertVipsImage(c, body)
 }
 
-func (s *CompyTest) TestJpeg(c *C) {
-	resp, err := s.client.Get(s.server.URL + "/image/jpeg")
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/jpeg")
-
-	_, err = jpegp.Decode(resp.Body)
-	c.Assert(err, IsNil)
+func (s *CompyTest) TestGovipsMalformedImagePassesThrough(c *C) {
+	original := []byte("this is not an image")
+	response, body := s.getImage(c, original, "image/jpeg", "image/webp")
+	c.Assert(response.StatusCode, Equals, http.StatusOK)
+	c.Assert(bytes.Equal(body, original), Equals, true)
+	c.Assert(response.Header.Get("Content-Type"), Equals, "image/jpeg")
+	c.Assert(response.Header.Get("ETag"), Equals, "\"original\"")
 }
 
-func (s *CompyTest) TestJpegQuality(c *C) {
-	req, err := http.NewRequest("GET", s.server.URL+"/image/jpeg", nil)
-	c.Assert(err, IsNil)
-	req.Header.Add("X-Compy-Quality", "10")
+func (s *CompyTest) getImage(c *C, contents []byte, contentType, accept string) (*http.Response, []byte) {
+	c.Helper()
+	origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", contentType)
+		writer.Header().Set("ETag", "\"original\"")
+		writer.Write(contents)
+	}))
+	c.Cleanup(origin.Close)
 
-	resp, err := s.client.Do(req)
+	request, err := http.NewRequest(http.MethodGet, origin.URL, nil)
 	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/jpeg")
-	len10, err := new(bytes.Buffer).ReadFrom(resp.Body)
+	request.Header.Set("Accept", accept)
+	response, err := s.client.Do(request)
 	c.Assert(err, IsNil)
-
-	req, err = http.NewRequest("GET", s.server.URL+"/image/jpeg", nil)
+	c.Cleanup(func() { response.Body.Close() })
+	body, err := ioutil.ReadAll(response.Body)
 	c.Assert(err, IsNil)
-	req.Header.Add("X-Compy-Quality", "90")
-
-	resp, err = s.client.Do(req)
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/jpeg")
-	len90, err := new(bytes.Buffer).ReadFrom(resp.Body)
-	c.Assert(err, IsNil)
-
-	c.Assert(len10 < len90, Equals, true)
+	return response, body
 }
 
-func (s *CompyTest) TestJpegToWebP(c *C) {
-	req, err := http.NewRequest("GET", s.server.URL+"/image/jpeg", nil)
+func testJPEG(c *C) []byte {
+	c.Helper()
+	image := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	for y := 0; y < 256; y++ {
+		for x := 0; x < 256; x++ {
+			image.SetRGBA(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: uint8(x ^ y), A: 255})
+		}
+	}
+	contents := new(bytes.Buffer)
+	err := jpegp.Encode(contents, image, &jpegp.Options{Quality: 100})
 	c.Assert(err, IsNil)
-	req.Header.Add("Accept", "image/webp,image/jpeg")
-
-	resp, err := s.client.Do(req)
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/webp")
-
-	_, err = webp.Decode(resp.Body)
-	c.Assert(err, IsNil)
+	return contents.Bytes()
 }
 
-func (s *CompyTest) TestPng(c *C) {
-	resp, err := s.client.Get(s.server.URL + "/image/png")
+func assertVipsImage(c *C, contents []byte) {
+	c.Helper()
+	params := vips.NewImportParams()
+	image, err := vips.LoadImageFromBuffer(contents, params)
 	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/png")
-
-	_, err = pngp.Decode(resp.Body)
-	c.Assert(err, IsNil)
-}
-func (s *CompyTest) TestPngToWebP(c *C) {
-	req, err := http.NewRequest("GET", s.server.URL+"/image/png", nil)
-	c.Assert(err, IsNil)
-	req.Header.Add("Accept", "image/webp")
-
-	resp, err := s.client.Do(req)
-	c.Assert(err, IsNil)
-	defer resp.Body.Close()
-	c.Assert(resp.StatusCode, Equals, 200)
-	c.Assert(resp.Header.Get("Content-Type"), Equals, "image/webp")
-
-	_, err = webp.Decode(resp.Body)
-	c.Assert(err, IsNil)
+	c.Cleanup(func() { image.Close() })
 }
 
 func (s *CompyTest) TestAuthentication(c *C) {

@@ -113,7 +113,7 @@ func TestMTLSListenerRequiresTrustedClientCertificate(t *testing.T) {
 	listener.Close()
 
 	command := exec.Command("go", "run", ".", "-host", address, "-cert", serverCertPath,
-		"-key", serverKeyPath, "-client-ca", clientCAPath, "-jpeg=0", "-gif=false", "-png=false")
+		"-key", serverKeyPath, "-client-ca", clientCAPath)
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
