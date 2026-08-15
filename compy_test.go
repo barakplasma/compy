@@ -156,27 +156,25 @@ func (s *CompyTest) TestGovipsMalformedImagePassesThrough(c *C) {
 }
 
 func (s *CompyTest) getImage(c *C, contents []byte, contentType, accept string) (*http.Response, []byte) {
-	c.Helper()
 	origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", contentType)
 		writer.Header().Set("ETag", "\"original\"")
 		writer.Write(contents)
 	}))
-	c.Cleanup(origin.Close)
+	defer origin.Close()
 
 	request, err := http.NewRequest(http.MethodGet, origin.URL, nil)
 	c.Assert(err, IsNil)
 	request.Header.Set("Accept", accept)
 	response, err := s.client.Do(request)
 	c.Assert(err, IsNil)
-	c.Cleanup(func() { response.Body.Close() })
+	defer response.Body.Close()
 	body, err := ioutil.ReadAll(response.Body)
 	c.Assert(err, IsNil)
 	return response, body
 }
 
 func testJPEG(c *C) []byte {
-	c.Helper()
 	image := image.NewRGBA(image.Rect(0, 0, 256, 256))
 	for y := 0; y < 256; y++ {
 		for x := 0; x < 256; x++ {
@@ -190,11 +188,10 @@ func testJPEG(c *C) []byte {
 }
 
 func assertVipsImage(c *C, contents []byte) {
-	c.Helper()
 	params := vips.NewImportParams()
 	image, err := vips.LoadImageFromBuffer(contents, params)
 	c.Assert(err, IsNil)
-	c.Cleanup(func() { image.Close() })
+	defer image.Close()
 }
 
 func (s *CompyTest) TestAuthentication(c *C) {
