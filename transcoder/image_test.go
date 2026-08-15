@@ -92,6 +92,22 @@ func TestImageTranscoderPreservesAlphaAndAnimation(t *testing.T) {
 		assertTransformedHeaders(t, response.Header)
 		assertImageProperties(t, body, vips.ImageTypeWEBP, true, 2)
 	})
+
+	t.Run("animation chooses AVIF without dropping pages", func(t *testing.T) {
+		original := generatedAnimatedGIF(t, 128, 128)
+		config := imageConfigForTest(
+			avifFormatForTest(20),
+			webpFormatForTest(20),
+		)
+
+		response, body := serveImageThroughProxy(t, original, "image/gif", "image/avif,image/webp", config)
+
+		if got, want := response.Header.Get("Content-Type"), "image/avif"; got != want {
+			t.Fatalf("Content-Type = %q, want %q (output=%d original=%d)", got, want, len(body), len(original))
+		}
+		assertTransformedHeaders(t, response.Header)
+		assertImageProperties(t, body, vips.ImageTypeAVIF, true, 2)
+	})
 }
 
 func TestImageTranscoderPassesOversizedAndOverPixelLimit(t *testing.T) {
