@@ -1,6 +1,7 @@
 package transcoder
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,8 +46,18 @@ type rawImageFormat struct {
 	Params map[string]json.RawMessage `json:"params"`
 }
 
+type imageTypeSupported func(vips.ImageType) bool
+
 // DefaultImageConfig returns Compy's built-in image configuration.
 func DefaultImageConfig() *ImageConfig {
+	config, err := defaultImageConfig(vips.IsTypeSupported)
+	if err != nil {
+		panic(fmt.Sprintf("invalid built-in image configuration: %v", err))
+	}
+	return config
+}
+
+func defaultImageConfig(isSupported imageTypeSupported) (*ImageConfig, error) {
 	formats, err := imageFormats([]rawImageFormat{
 		{Type: "avif", Params: map[string]json.RawMessage{
 			"Quality": json.RawMessage(`50`),
@@ -63,9 +74,9 @@ func DefaultImageConfig() *ImageConfig {
 			"Compression": json.RawMessage(`9`),
 		}},
 		{Type: "gif", Params: map[string]json.RawMessage{}},
-	}, false)
+	}, isSupported)
 	if err != nil {
-		panic(fmt.Sprintf("invalid built-in image configuration: %v", err))
+		return nil, err
 	}
 
 	return &ImageConfig{
@@ -73,7 +84,7 @@ func DefaultImageConfig() *ImageConfig {
 		MaxInputBytes:  defaultMaxInputBytes,
 		MaxPixels:      defaultMaxPixels,
 		MaxConcurrency: defaultMaxConcurrency,
-	}
+	}, nil
 }
 
 // LoadImageConfig parses and validates a JSON image configuration file.
@@ -89,7 +100,15 @@ func LoadImageConfig(path string) (*ImageConfig, error) {
 		MaxPixels:      defaultMaxPixels,
 		MaxConcurrency: defaultMaxConcurrency,
 	}
-	decoder := json.NewDecoder(file)
+	contents, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fmt.Errorf("read image configuration: %w", err)
+	}
+	if err := rejectDuplicateJSONKeys(contents); err != nil {
+		return nil, fmt.Errorf("decode image configuration: %w", err)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(contents))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("decode image configuration: %w", err)
@@ -112,7 +131,7 @@ func LoadImageConfig(path string) (*ImageConfig, error) {
 		return nil, fmt.Errorf("max_concurrency must be positive")
 	}
 
-	formats, err := imageFormats(raw.Formats, true)
+	formats, err := imageFormats(raw.Formats, vips.IsTypeSupported)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +152,7 @@ func (config *ImageConfig) FormatNames() []string {
 	return names
 }
 
-func imageFormats(rawFormats []rawImageFormat, requireSupported bool) ([]ImageFormat, error) {
+func imageFormats(rawFormats []rawImageFormat, isSupported imageTypeSupported) ([]ImageFormat, error) {
 	if len(rawFormats) == 0 {
 		return nil, fmt.Errorf("formats must not be empty")
 	}
@@ -141,7 +160,7 @@ func imageFormats(rawFormats []rawImageFormat, requireSupported bool) ([]ImageFo
 	formats := make([]ImageFormat, 0, len(rawFormats))
 	seen := make(map[string]struct{}, len(rawFormats))
 	for _, raw := range rawFormats {
-		format, err := imageFormat(raw, requireSupported)
+		format, err := imageFormat(raw, isSupported)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +173,7 @@ func imageFormats(rawFormats []rawImageFormat, requireSupported bool) ([]ImageFo
 	return formats, nil
 }
 
-func imageFormat(raw rawImageFormat, requireSupported bool) (ImageFormat, error) {
+func imageFormat(raw rawImageFormat, isSupported imageTypeSupported) (ImageFormat, error) {
 	name := strings.ToLower(raw.Type)
 	if name == "jpg" {
 		name = "jpeg"
@@ -176,13 +195,72 @@ func imageFormat(raw rawImageFormat, requireSupported bool) (ImageFormat, error)
 		return ImageFormat{}, fmt.Errorf("unknown image format %q", raw.Type)
 	}
 
-	if requireSupported && !vips.IsTypeSupported(format.ImageType) {
+	if !isSupported(format.ImageType) {
 		return ImageFormat{}, fmt.Errorf("image format %q is unavailable", format.Name)
 	}
 	if err := bindExportParams(format.Params, raw.Params); err != nil {
 		return ImageFormat{}, fmt.Errorf("image format %q parameters: %w", format.Name, err)
 	}
 	return format, nil
+}
+
+func rejectDuplicateJSONKeys(contents []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(contents))
+	if err := rejectDuplicateJSONValue(decoder); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("multiple JSON values")
+		}
+		return err
+	}
+	return nil
+}
+
+func rejectDuplicateJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, isContainer := token.(json.Delim)
+	if !isContainer {
+		return nil
+	}
+
+	switch delimiter {
+	case '{':
+		keys := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, isString := keyToken.(string)
+			if !isString {
+				return fmt.Errorf("object key is not a string")
+			}
+			if _, duplicate := keys[key]; duplicate {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			keys[key] = struct{}{}
+			if err := rejectDuplicateJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		_, err := decoder.Token()
+		return err
+	case '[':
+		for decoder.More() {
+			if err := rejectDuplicateJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		_, err := decoder.Token()
+		return err
+	default:
+		return fmt.Errorf("unexpected JSON delimiter %q", delimiter)
+	}
 }
 
 func bindExportParams(dst any, values map[string]json.RawMessage) error {

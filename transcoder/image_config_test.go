@@ -50,6 +50,15 @@ func TestDefaultImageConfig(t *testing.T) {
 	}
 }
 
+func TestDefaultImageConfigRejectsUnavailableSaver(t *testing.T) {
+	_, err := defaultImageConfig(func(imageType vips.ImageType) bool {
+		return imageType != vips.ImageTypeAVIF
+	})
+	if err == nil {
+		t.Fatal("defaultImageConfig succeeded with unavailable AVIF saver")
+	}
+}
+
 func TestBindExportParamsDiscoversFields(t *testing.T) {
 	type futureParams struct {
 		Existing int
@@ -114,6 +123,38 @@ func TestLoadImageConfigRejectsInvalidConfiguration(t *testing.T) {
 			}
 			if _, err := LoadImageConfig(path); err == nil {
 				t.Fatal("LoadImageConfig succeeded")
+			}
+		})
+	}
+}
+
+func TestLoadImageConfigRejectsDuplicateObjectMembers(t *testing.T) {
+	tests := []struct {
+		name string
+		json string
+	}{
+		{
+			name: "top-level",
+			json: `{"formats":[{"type":"jpeg","params":{}}],"formats":[{"type":"jpeg","params":{}}]}`,
+		},
+		{
+			name: "format object",
+			json: `{"formats":[{"type":"jpeg","type":"jpeg","params":{}}]}`,
+		},
+		{
+			name: "params object",
+			json: `{"formats":[{"type":"jpeg","params":{"Quality":40,"Quality":50}}]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "images.json")
+			if err := os.WriteFile(path, []byte(tt.json), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadImageConfig(path); err == nil {
+				t.Fatal("LoadImageConfig accepted duplicate object member")
 			}
 		})
 	}
