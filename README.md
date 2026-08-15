@@ -12,19 +12,29 @@ Features
 - man in the middle support (compress HTTPS traffic)
 - HTTP2 support (over TLS)
 - Brotli and gzip compression
-- transcode animated GIFs to static images
-- transcode JPEG images to desired quality using libjpeg
-- transcode PNG and JPEG images to WebP
+- image transcoding through libvips, including animated and multi-page images
+- response-aware image format negotiation (AVIF, WebP, JPEG, PNG, and GIF)
 - HTML/CSS/JavaScript minification
 
 
 Installation
 ------------
 
-compy needs a few libraries to compile.
-On Fedora, run `dnf install -y libjpeg-devel`
-On Ubuntu, run `apt-get install -y libjpeg8-dev openssl ssl-cert`.
-On macOS, run `brew install jpeg`.  Then compile via:
+Compy uses [libvips](https://www.libvips.org/) for image transcoding. Install its
+development package before compiling:
+
+```ShellSession
+# Fedora
+dnf install -y vips-devel
+
+# Ubuntu/Debian
+apt-get install -y libvips-dev openssl ssl-cert
+
+# macOS
+brew install vips
+```
+
+Then compile via:
 
 ```ShellSession
 $ go get github.com/barnacs/compy
@@ -98,6 +108,46 @@ compy -host :9999
 
 For compression, transcoding and minification options, see `compy --help`
 
+### Image transcoding
+
+Compy uses this conservative built-in image configuration when `-image-config`
+is not supplied. It keeps the original image whenever transcoding is unsafe,
+unsupported, exceeds the input or pixel limit, or would not make the response
+smaller.
+
+```json
+{
+  "formats": [
+    {"type": "avif", "params": {"Quality": 50, "Effort": 4}},
+    {"type": "webp", "params": {"Quality": 50}},
+    {"type": "jpeg", "params": {"Quality": 50, "OptimizeCoding": true}},
+    {"type": "png", "params": {"Compression": 9}},
+    {"type": "gif", "params": {}}
+  ],
+  "max_input_bytes": 20971520,
+  "max_pixels": 40000000,
+  "max_concurrency": 2
+}
+```
+
+To use a customized copy, save it as JSON and start Compy with:
+
+```ShellSession
+compy -image-config /etc/compy/images.json
+```
+
+`formats` is a preference order, not a list of encodings to try. Compy selects
+the first format the client accepts, preserving alpha and animation where the
+selected format supports them. A client can exclude a type with `q=0` in its
+`Accept` header. If no compatible format is available, the response passes
+through unchanged.
+
+Each `params` object is passed to the matching govips exporter. Parameter names
+are the exported Go field names for that exporter (for example `Quality`,
+`Effort`, `OptimizeCoding`, or `Compression`) and are validated at startup.
+This lets you use new exporter parameters after updating govips without adding
+Compy-specific configuration fields.
+
 Docker Usage
 ------------
 
@@ -120,7 +170,7 @@ References
 Credits
 -------
 
-https://github.com/pixiv/go-libjpeg  
+https://www.libvips.org/
 https://github.com/tdewolff/minify
 
 
