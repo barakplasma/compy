@@ -140,7 +140,10 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) error {
 	secured := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*cert}, MinVersion: tls.VersionTLS12})
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := secured.HandshakeContext(ctx); err != nil {
+	timer := time.AfterFunc(15*time.Second, func() { _ = conn.Close() })
+	err = secured.HandshakeContext(ctx)
+	timer.Stop()
+	if err != nil {
 		conn.Close()
 		if p.autoFallback && certificateRejected(err) {
 			p.rememberFallback(authority)
