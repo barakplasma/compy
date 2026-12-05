@@ -19,6 +19,17 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev g++ webp
       - run: go test ./... -timeout 5m
       - run: docker build -t compy:ci .
+      - name: Smoke test distroless runtime
+        run: |
+          docker run --rm --read-only compy:ci -help
+          docker run --rm --read-only --entrypoint /usr/bin/gif2webp compy:ci -version
+          fixture="$(mktemp)"
+          printf '%s' 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' | base64 -d > "$fixture"
+          chmod 644 "$fixture"
+          docker run --rm --read-only --tmpfs /tmp:rw,mode=1777 \
+            --mount "type=bind,src=$fixture,dst=/fixture.gif,readonly" \
+            --entrypoint /usr/bin/gif2webp compy:ci /fixture.gif -o /tmp/output.webp
+          rm "$fixture"
   helm:
     runs-on: ubuntu-latest
     steps:

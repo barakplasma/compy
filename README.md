@@ -157,15 +157,14 @@ exclude tunnels. URL logging is disabled by default; opt in with -log-urls only
 for debugging. TLS interception exposes plaintext to the proxy; never expose
 an unauthenticated proxy or distribute the MITM CA private key.
 
-### Home Kubernetes deployment (Israeli egress)
+### Kubernetes deployment with local network egress
 
-Run the proxy on a node physically on the Israeli home network (not a cloud
-node). Build the image for the node architecture. Mount the server TLS key,
+Run the proxy on a node attached to the network whose outbound IP you want to use. Build the image for the node architecture. Mount the server TLS key,
 client CA and MITM CA/key from Kubernetes Secrets read-only; use the flags
 above. Expose TCP 8443 using a NodePort or a TCP LoadBalancer, and forward a
 router port to that node if the ISP provides a reachable public address.
 Use a stable DNS hostname with a matching server certificate, and configure
-Exclave with that hostname. Do not terminate mTLS at an HTTP ingress.
+your proxy client with that hostname. Do not terminate mTLS at an HTTP ingress.
 If the ISP uses CGNAT, use a public TCP relay over a private reverse tunnel
 from home; the relay must pass raw TLS through, and Compy at home must make
 the outbound connections. Android usually cannot run Exclave and another
@@ -175,8 +174,9 @@ Keep metrics bound to loopback unless using a private cluster monitoring
 network and NetworkPolicy. Verify with an external IP check while on mobile
 data, and test rejected client certificates and excluded domains before use.
 
-The updated Dockerfile accepts flags directly instead of generating certificates
-in an entrypoint. See deploy/home.yaml for a sample NodePort deployment. Label
+The Dockerfile uses a non-root distroless C/C++ runtime, includes the native
+GIF converter and its required shared libraries, and accepts flags directly
+instead of generating certificates in an entrypoint. See deploy/home.yaml for a sample NodePort deployment. Label
 the actual home node `compy-egress=home`, import the locally built image into
 the node's container runtime or replace the image reference with a registry
 image, and create the `compy-tls` Secret out of band. Forward external TCP
@@ -198,7 +198,7 @@ The preferred Kubernetes deployment is now [charts/compy](charts/compy),
 with an existing mTLS Secret, optional MITM, node selection and private
 metrics. A tag-triggered workflow builds AMD64/ARM64 images and publishes
 the Helm chart to GHCR as OCI. See the chart README for local and release
-installation commands. No release has been published by adding the workflow.
+installation commands. 
 
 ### GIF behavior
 
