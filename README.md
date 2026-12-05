@@ -174,3 +174,20 @@ VPN simultaneously, so prefer a single Exclave connection.
 Keep metrics bound to loopback unless using a private cluster monitoring
 network and NetworkPolicy. Verify with an external IP check while on mobile
 data, and test rejected client certificates and excluded domains before use.
+
+The updated Dockerfile accepts flags directly instead of generating certificates
+in an entrypoint. See deploy/home.yaml for a sample NodePort deployment. Label
+the actual home node `compy-egress=home`, import the locally built image into
+the node's container runtime or replace the image reference with a registry
+image, and create the `compy-tls` Secret out of band. Forward external TCP
+8443 to the home node's TCP 30443 only after testing client authentication.
+Do not commit private keys. Test both amd64 and arm64 builds in CI.
+
+### Fork review
+
+- [Xairooo](https://github.com/Xairooo/compy): ARM64 build and supplied certificate support; use a modern module-aware multi-stage build rather than its old workflow.
+- [mumblepins](https://github.com/mumblepins/compy): animated WebP, JSON minification and gzip header checks; consider animated WebP and robust bounded response handling separately. Do not remove HSTS.
+- [cebtenzzre](https://github.com/cebtenzzre/compy/tree/patches): resize/recompress images and HEAD handling; do not adopt disabled upstream TLS verification.
+- [Web-Distortion](https://github.com/Web-Distortion/compy): content-type mismatch detection; avoid full body dumps, unchecked indexing and fatal exits.
+- [irmiller](https://github.com/irmiller/compy): experimental image/transcoding changes; do not wholesale merge.
+- [inferrna](https://github.com/inferrna/compy): no commits ahead of upstream master in the comparison.

@@ -1,0 +1,80 @@
+# Create the compy-tls Secret separately with the five named files.
+# Replace image, node selector and port as needed; do not expose metrics.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: compy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: compy
+  template:
+    metadata:
+      labels:
+        app: compy
+    spec:
+      nodeSelector:
+        compy-egress: home
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: compy
+          image: compy:local
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-host=:8443"
+            - "-cert=/tls/server.crt"
+            - "-key=/tls/server.key"
+            - "-client-ca=/tls/client-ca.crt"
+            - "-ca=/tls/mitm-ca.crt"
+            - "-cakey=/tls/mitm-ca.key"
+            - "-mitm-exclude=chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com"
+            - "-metrics-listen=127.0.0.1:9090"
+          ports:
+            - name: proxy
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: compy-tls
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: compy
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app: compy
+  ports:
+    - name: proxy
+      port: 8443
+      targetPort: proxy
+      nodePort: 30443

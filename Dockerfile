@@ -1,47 +1,14 @@
-FROM ubuntu:16.04 as compy-builder
-MAINTAINER Barna Csorogi <barnacs@justletit.be>
+FROM golang:1.25-bookworm AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends libjpeg-dev g++ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -trimpath -o /out/compy .
 
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        curl \
-        g++ \
-        git \
-        libjpeg8-dev
-
-RUN mkdir -p /usr/local/ && \
-    curl -O https://storage.googleapis.com/golang/go1.9.linux-amd64.tar.gz && \
-    tar xf go1.9.linux-amd64.tar.gz -C /usr/local
-
-RUN mkdir -p /root/go/src/github.com/barnacs/compy/
-COPY . /root/go/src/github.com/barnacs/compy/
-WORKDIR /root/go/src/github.com/barnacs/compy
-RUN /usr/local/go/bin/go get -d -v ./...
-RUN /usr/local/go/bin/go build -v
-
-FROM ubuntu:16.04
-MAINTAINER Barna Csorogi <barnacs@justletit.be>
-
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        libjpeg8 \
-        openssl \
-        ssl-cert && \
-    DEBIAN_FRONTEND=noninteractive apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-WORKDIR /opt/compy
-COPY \
-    --from=compy-builder \
-    /root/go/src/github.com/barnacs/compy/compy \
-    /root/go/src/github.com/barnacs/compy/docker.sh \
-    /opt/compy/
-
-# TODO: configure HTTP BASIC authentication
-# TODO: user-provided certificates
-ENV \
-    CERTIFICATE_DOMAIN="localhost"
-
-EXPOSE 9999
-ENTRYPOINT ["./docker.sh"]
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libjpeg62-turbo libstdc++6 && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/compy /usr/local/bin/compy
+USER 65532:65532
+EXPOSE 8443
+ENTRYPOINT ["/usr/local/bin/compy"]
