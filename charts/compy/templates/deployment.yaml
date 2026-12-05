@@ -43,6 +43,7 @@ spec:
             {{- end }}
             - {{ printf "-jpeg=%v" .Values.compression.jpeg | quote }}
             - {{ printf "-gif=%t" .Values.compression.gif | quote }}
+            - {{ printf "-gif-mode=%s" .Values.compression.gifMode | quote }}
             - {{ printf "-png=%t" .Values.compression.png | quote }}
             - {{ printf "-brotli=%v" .Values.compression.brotli | quote }}
             - {{ printf "-gzip=%v" .Values.compression.gzip | quote }}
@@ -69,10 +70,15 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: tls
               mountPath: /tls
               readOnly: true
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
         - name: tls
           secret:
             secretName: {{ required "tls.existingSecret must name an existing mTLS Secret" .Values.tls.existingSecret | quote }}

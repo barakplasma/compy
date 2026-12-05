@@ -55,10 +55,15 @@ spec:
             limits:
               memory: 512Mi
           volumeMounts:
+            - name: tmp
+              mountPath: /tmp
             - name: tls
               mountPath: /tls
               readOnly: true
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
         - name: tls
           secret:
             secretName: compy-tls

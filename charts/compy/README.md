@@ -20,7 +20,7 @@ helm upgrade --install compy ./charts/compy \
   --set service.type=NodePort --set service.nodePort=30443
 ```
 
-Forward external TCP 8443 to the home node's 30443. Do not use HTTP ingress TLS termination. For CGNAT use a transparent TCP relay and keep origin connections on the home node. Set image.repository/tag to a locally built image until a release is published. Defaults to ClusterIP, no MITM, private metrics and non-root container. GIF compression currently strips animation when enabled; set compression.gif=false to preserve GIFs unchanged.
+Forward external TCP 8443 to the home node's 30443. Do not use HTTP ingress TLS termination. For CGNAT use a transparent TCP relay and keep origin connections on the home node. Set image.repository/tag to a locally built image until a release is published. Defaults to ClusterIP, no MITM, private metrics and non-root container. GIF compression defaults to animated WebP when the client supports it and the output is smaller; set compression.gifMode=static for deliberate animation removal or compression.gif=false to preserve GIFs unchanged.
 
 Metrics are available through pod port forwarding by default; metrics.expose=true makes a separate ClusterIP Service (restrict access with network policy). Do not expose metrics through public NodePort or LoadBalancer.
 

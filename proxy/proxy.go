@@ -245,7 +245,10 @@ func forward(r *http.Request) (*http.Response, error) {
 func (p *Proxy) proxyResponse(w *ResponseWriter, r *ResponseReader, headers http.Header) error {
 	w.takeHeaders(r)
 	transcoder, found := p.transcoders[r.ContentType()]
-	if !found {
+	if !found || r.r.StatusCode == http.StatusPartialContent || r.Header().Get("Content-Range") != "" ||
+		(r.Request() != nil && r.Request().Method == http.MethodHead) ||
+		strings.Contains(strings.ToLower(r.Header().Get("Cache-Control")), "no-transform") ||
+		strings.Contains(strings.ToLower(headers.Get("Cache-Control")), "no-transform") {
 		return w.ReadFrom(r)
 	}
 	w.setChunked()

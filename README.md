@@ -12,7 +12,7 @@ Features
 - man in the middle support (compress HTTPS traffic)
 - HTTP2 support (over TLS)
 - Brotli and gzip compression
-- transcode animated GIFs to static images
+- transcode GIFs to animated WebP, with optional static conversion
 - transcode JPEG images to desired quality using libjpeg
 - transcode PNG and JPEG images to WebP
 - HTML/CSS/JavaScript minification
@@ -202,9 +202,12 @@ installation commands. No release has been published by adding the workflow.
 
 ### GIF behavior
 
-The existing GIF transcoder decodes only the first frame. It produces a static
-lossless WebP if the client advertises WebP or a static GIF otherwise.
-Use -gif=false to retain animations unchanged. The mumblepins fork uses
-gif2webp for animation preservation, but its named-pipe approach can hang and
-silently suppresses converter errors. Prefer bounded stdin/stdout conversion
-with a timeout, original-response fallback and animation tests in a follow-up.
+The default GIF mode uses the libwebp gif2webp tool to preserve animation when
+the client explicitly accepts WebP. It preserves original GIF bytes on
+conversion failure, unsupported clients, inputs exceeding 8 MiB or 4 megapixels
+per canvas, converter saturation, or when the result is not smaller.
+Conversion is limited to two subprocesses and five seconds per job.
+Install gif2webp (Debian package webp) for local builds; included in the image.
+Use -gif-mode=static for legacy first-frame conversion or -gif=false to disable.
+The lossy WebP default uses quality 75; animation timing/frames are tested.
+A writable /tmp is needed for conversion, even with a read-only root filesystem.

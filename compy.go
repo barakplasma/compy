@@ -28,7 +28,8 @@ var (
 
 	brotli = flag.Int("brotli", 6, "Brotli compression level (0-11)")
 	jpeg   = flag.Int("jpeg", 50, "jpeg quality (1-100, 0 to disable)")
-	gif    = flag.Bool("gif", true, "transcode gifs into static images")
+	gif    = flag.Bool("gif", true, "enable GIF transcoding")
+	gifMode = flag.String("gif-mode", "animated", "GIF mode: animated or static (static strips animation)")
 	gzip   = flag.Int("gzip", 6, "gzip compression level (0-9)")
 	png    = flag.Bool("png", true, "transcode png")
 	minify = flag.Bool("minify", false, "minify css/html/js - WARNING: tends to break the web")
@@ -68,8 +69,11 @@ func main() {
 	if *jpeg != 0 {
 		p.AddTranscoder("image/jpeg", tc.NewJpeg(*jpeg))
 	}
+	if *gifMode != "animated" && *gifMode != "static" {
+		log.Fatal("gif-mode must be animated or static")
+	}
 	if *gif {
-		p.AddTranscoder("image/gif", &tc.Gif{})
+		p.AddTranscoder("image/gif", &tc.Gif{Mode: *gifMode})
 	}
 	if *png {
 		p.AddTranscoder("image/png", &tc.Png{})

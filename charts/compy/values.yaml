@@ -19,6 +19,7 @@ mitm:
 compression:
   jpeg: 50
   gif: true
+  gifMode: animated
   png: true
   brotli: 6
   gzip: 6
