@@ -1,47 +1,32 @@
-FROM ubuntu:16.04 as compy-builder
-MAINTAINER Barna Csorogi <barnacs@justletit.be>
+FROM golang:1.25-bookworm AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends libjpeg-dev g++ webp && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -trimpath -o /out/compy .
 
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        curl \
-        g++ \
-        git \
-        libjpeg8-dev
+# Keep only the additional shared libraries required by the native binaries.
+# Distroless cc provides glibc, the C++ runtime and CA certificates.
+RUN set -eu; \
+    mkdir -p /runtime/lib /runtime/bin; \
+    cp /usr/bin/gif2webp /runtime/bin/; \
+    ldd /out/compy /usr/bin/gif2webp > /tmp/compy-deps; \
+    if grep -q 'not found' /tmp/compy-deps; then cat /tmp/compy-deps; exit 1; fi; \
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' /tmp/compy-deps | sort -u > /tmp/compy-libs; \
+    while IFS= read -r lib; do \
+      case "$(basename "$lib")" in \
+        libc.so.*|libm.so.*|libpthread.so.*|librt.so.*|libdl.so.*|libresolv.so.*|libstdc++.so.*|libgcc_s.so.*) continue ;; \
+      esac; \
+      cp -L "$lib" "/runtime/lib/$(basename "$lib")"; \
+    done < /tmp/compy-libs
 
-RUN mkdir -p /usr/local/ && \
-    curl -O https://storage.googleapis.com/golang/go1.9.linux-amd64.tar.gz && \
-    tar xf go1.9.linux-amd64.tar.gz -C /usr/local
-
-RUN mkdir -p /root/go/src/github.com/barnacs/compy/
-COPY . /root/go/src/github.com/barnacs/compy/
-WORKDIR /root/go/src/github.com/barnacs/compy
-RUN /usr/local/go/bin/go get -d -v ./...
-RUN /usr/local/go/bin/go build -v
-
-FROM ubuntu:16.04
-MAINTAINER Barna Csorogi <barnacs@justletit.be>
-
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-        libjpeg8 \
-        openssl \
-        ssl-cert && \
-    DEBIAN_FRONTEND=noninteractive apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-WORKDIR /opt/compy
-COPY \
-    --from=compy-builder \
-    /root/go/src/github.com/barnacs/compy/compy \
-    /root/go/src/github.com/barnacs/compy/docker.sh \
-    /opt/compy/
-
-# TODO: configure HTTP BASIC authentication
-# TODO: user-provided certificates
-ENV \
-    CERTIFICATE_DOMAIN="localhost"
-
-EXPOSE 9999
-ENTRYPOINT ["./docker.sh"]
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=builder /runtime/lib/ /opt/compy/lib/
+COPY --from=builder /runtime/bin/gif2webp /usr/bin/gif2webp
+COPY --from=builder /out/compy /usr/local/bin/compy
+ENV LD_LIBRARY_PATH=/opt/compy/lib
+ENV PATH=/usr/local/bin:/usr/bin
+USER 65532:65532
+EXPOSE 8443
+ENTRYPOINT ["/usr/local/bin/compy"]

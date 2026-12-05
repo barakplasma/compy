@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "compy.name" . }}
+  labels:
+    {{- include "compy.selector" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "compy.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "compy.selector" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: compy
+          image: {{ printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "-host=:8443"
+            - "-cert=/tls/server.crt"
+            - "-key=/tls/server.key"
+            - "-client-ca=/tls/client-ca.crt"
+            {{- if .Values.mitm.enabled }}
+            - "-ca=/tls/mitm-ca.crt"
+            - "-cakey=/tls/mitm-ca.key"
+            - {{ printf "-mitm-exclude=%s" (join "," .Values.mitm.exclude) | quote }}
+            - {{ printf "-mitm-fallback=%t" .Values.mitm.fallback | quote }}
+            {{- end }}
+            - {{ printf "-jpeg=%v" .Values.compression.jpeg | quote }}
+            - {{ printf "-gif=%t" .Values.compression.gif | quote }}
+            - {{ printf "-gif-mode=%s" .Values.compression.gifMode | quote }}
+            - {{ printf "-png=%t" .Values.compression.png | quote }}
+            - {{ printf "-brotli=%v" .Values.compression.brotli | quote }}
+            - {{ printf "-gzip=%v" .Values.compression.gzip | quote }}
+            - {{ printf "-minify=%t" .Values.compression.minify | quote }}
+            - {{ printf "-log-urls=%t" .Values.logURLs | quote }}
+            {{- if .Values.metrics.enabled }}
+            - {{ printf "-metrics-listen=%s:%v" (ternary "0.0.0.0" "127.0.0.1" .Values.metrics.expose) .Values.metrics.port | quote }}
+            {{- end }}
+          ports:
+            - name: proxy
+              containerPort: 8443
+            {{- if and .Values.metrics.enabled .Values.metrics.expose }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tls
+          secret:
+            secretName: {{ required "tls.existingSecret must name an existing mTLS Secret" .Values.tls.existingSecret | quote }}
+            defaultMode: 0440
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

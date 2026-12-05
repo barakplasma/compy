@@ -12,7 +12,7 @@ Features
 - man in the middle support (compress HTTPS traffic)
 - HTTP2 support (over TLS)
 - Brotli and gzip compression
-- transcode animated GIFs to static images
+- transcode GIFs to animated WebP, with optional static conversion
 - transcode JPEG images to desired quality using libjpeg
 - transcode PNG and JPEG images to WebP
 - HTML/CSS/JavaScript minification
@@ -128,3 +128,86 @@ License
 -------
 
 ISC, see LICENSE
+
+### CONNECT passthrough, selective interception and observability
+
+When MITM is disabled, HTTPS CONNECT now tunnels encrypted bytes normally.
+When MITM is enabled, configure domains whose original TLS must be preserved:
+
+```sh
+compy -host :8443 -cert server.crt -key server.key -client-ca client-ca.crt \
+  -ca mitm-ca.crt -cakey mitm-ca.key \
+  -mitm-exclude chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com \
+  -metrics-listen 127.0.0.1:9090
+```
+
+Exclusions match the hostname and its subdomains, case-insensitively.
+By default, a failed upstream TLS probe falls back before the client handshake;
+a recognized client certificate rejection enables passthrough for the next
+CONNECT to that host and port for 15 minutes (bounded in-memory cache).
+The failed handshake itself cannot be replayed; the app must reconnect.
+Not all pinning failures emit a certificate alert, so prefer explicit exclusions.
+Set `-mitm-fallback=false` to disable learned/probe fallback; explicit
+exclusions still apply. mTLS/basic authentication is checked before tunneling.
+The fallback cache is shared by authenticated clients.
+
+Metrics are available at the separate listener's /metrics path. Keep it private.
+The byte metrics measure body transformations, not actual WAN savings, and
+exclude tunnels. URL logging is disabled by default; opt in with -log-urls only
+for debugging. TLS interception exposes plaintext to the proxy; never expose
+an unauthenticated proxy or distribute the MITM CA private key.
+
+### Kubernetes deployment with local network egress
+
+Run the proxy on a node attached to the network whose outbound IP you want to use. Build the image for the node architecture. Mount the server TLS key,
+client CA and MITM CA/key from Kubernetes Secrets read-only; use the flags
+above. Expose TCP 8443 using a NodePort or a TCP LoadBalancer, and forward a
+router port to that node if the ISP provides a reachable public address.
+Use a stable DNS hostname with a matching server certificate, and configure
+your proxy client with that hostname. Do not terminate mTLS at an HTTP ingress.
+If the ISP uses CGNAT, use a public TCP relay over a private reverse tunnel
+from home; the relay must pass raw TLS through, and Compy at home must make
+the outbound connections. Android usually cannot run Exclave and another
+VPN simultaneously, so prefer a single Exclave connection.
+
+Keep metrics bound to loopback unless using a private cluster monitoring
+network and NetworkPolicy. Verify with an external IP check while on mobile
+data, and test rejected client certificates and excluded domains before use.
+
+The Dockerfile uses a non-root distroless C/C++ runtime, includes the native
+GIF converter and its required shared libraries, and accepts flags directly
+instead of generating certificates in an entrypoint. See deploy/home.yaml for a sample NodePort deployment. Label
+the actual home node `compy-egress=home`, import the locally built image into
+the node's container runtime or replace the image reference with a registry
+image, and create the `compy-tls` Secret out of band. Forward external TCP
+8443 to the home node's TCP 30443 only after testing client authentication.
+Do not commit private keys. Test both amd64 and arm64 builds in CI.
+
+### Fork review
+
+- [Xairooo](https://github.com/Xairooo/compy): ARM64 build and supplied certificate support; use a modern module-aware multi-stage build rather than its old workflow.
+- [mumblepins](https://github.com/mumblepins/compy): animated WebP, JSON minification and gzip header checks; consider animated WebP and robust bounded response handling separately. Do not remove HSTS.
+- [cebtenzzre](https://github.com/cebtenzzre/compy/tree/patches): resize/recompress images and HEAD handling; do not adopt disabled upstream TLS verification.
+- [Web-Distortion](https://github.com/Web-Distortion/compy): content-type mismatch detection; avoid full body dumps, unchecked indexing and fatal exits.
+- [irmiller](https://github.com/irmiller/compy): experimental image/transcoding changes; do not wholesale merge.
+- [inferrna](https://github.com/inferrna/compy): no commits ahead of upstream master in the comparison.
+
+### Helm
+
+The preferred Kubernetes deployment is now [charts/compy](charts/compy),
+with an existing mTLS Secret, optional MITM, node selection and private
+metrics. A tag-triggered workflow builds AMD64/ARM64 images and publishes
+the Helm chart to GHCR as OCI. See the chart README for local and release
+installation commands. 
+
+### GIF behavior
+
+The default GIF mode uses the libwebp gif2webp tool to preserve animation when
+the client explicitly accepts WebP. It preserves original GIF bytes on
+conversion failure, unsupported clients, inputs exceeding 8 MiB or 4 megapixels
+per canvas, converter saturation, or when the result is not smaller.
+Conversion is limited to two subprocesses and five seconds per job.
+Install gif2webp (Debian package webp) for local builds; included in the image.
+Use -gif-mode=static for legacy first-frame conversion or -gif=false to disable.
+The lossy WebP default uses quality 75; animation timing/frames are tested.
+A writable /tmp is needed for conversion, even with a read-only root filesystem.

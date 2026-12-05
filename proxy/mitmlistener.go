@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
+	"time"
 	"net"
 )
 
@@ -31,17 +33,12 @@ func (l *mitmListener) Addr() net.Addr {
 	return nil
 }
 
-func (l *mitmListener) Serve(conn net.Conn, host string) (net.Conn, error) {
-	sconn, err := tls.Dial("tcp", host, l.config)
-	if err != nil {
-		return nil, err
-	}
-	fakeCert, err := l.cf.FakeCert(sconn.ConnectionState().PeerCertificates[0])
-	if err != nil {
-		sconn.Close()
-		return nil, err
-	}
-	tlsconf := &tls.Config{Certificates: []tls.Certificate{*fakeCert}}
-	l.c <- tls.Server(conn, tlsconf)
-	return sconn, nil
+func (l *mitmListener) prepare(ctx context.Context, host string) (*tls.Certificate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	dialer := &tls.Dialer{Config: l.config}
+	conn, err := dialer.DialContext(ctx, "tcp", host)
+	if err != nil { return nil, err }
+	defer conn.Close()
+	return l.cf.FakeCert(conn.(*tls.Conn).ConnectionState().PeerCertificates[0])
 }

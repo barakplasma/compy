@@ -2,8 +2,8 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync/atomic"
@@ -19,12 +19,17 @@ var (
 	clientCA = flag.String("client-ca", "", "client CA path for mutual TLS")
 	ca       = flag.String("ca", "", "CA path")
 	caKey    = flag.String("cakey", "", "CA key path")
+	mitmExclude = flag.String("mitm-exclude", "", "comma-separated domains (including subdomains) to tunnel without MITM")
+	mitmFallback = flag.Bool("mitm-fallback", true, "tunnel after upstream probe failure or on retry after client certificate rejection")
+	metricsListen = flag.String("metrics-listen", "", "optional separate Prometheus listen address, e.g. 127.0.0.1:9090")
+	logURLs = flag.Bool("log-urls", false, "log full request URLs (may contain secrets)")
 	user     = flag.String("user", "", "proxy user name")
 	pass     = flag.String("pass", "", "proxy password")
 
 	brotli = flag.Int("brotli", 6, "Brotli compression level (0-11)")
 	jpeg   = flag.Int("jpeg", 50, "jpeg quality (1-100, 0 to disable)")
-	gif    = flag.Bool("gif", true, "transcode gifs into static images")
+	gif    = flag.Bool("gif", true, "enable GIF transcoding")
+	gifMode = flag.String("gif-mode", "animated", "GIF mode: animated or static (static strips animation)")
 	gzip   = flag.Int("gzip", 6, "gzip compression level (0-9)")
 	png    = flag.Bool("png", true, "transcode png")
 	minify = flag.Bool("minify", false, "minify css/html/js - WARNING: tends to break the web")
@@ -34,6 +39,8 @@ func main() {
 	flag.Parse()
 
 	p := proxy.New(*host, *cert)
+	p.ConfigureMITM(*mitmExclude, *mitmFallback)
+	p.SetLogURLs(*logURLs)
 
 	if (*ca == "") != (*caKey == "") {
 		log.Fatalln("must specify both CA certificate and key")
@@ -48,7 +55,7 @@ func main() {
 
 	if *ca != "" {
 		if err := p.EnableMitm(*ca, *caKey); err != nil {
-			fmt.Println("not using mitm:", err)
+			log.Fatalln("cannot enable MITM:", err)
 		}
 	}
 
@@ -62,8 +69,11 @@ func main() {
 	if *jpeg != 0 {
 		p.AddTranscoder("image/jpeg", tc.NewJpeg(*jpeg))
 	}
+	if *gifMode != "animated" && *gifMode != "static" {
+		log.Fatal("gif-mode must be animated or static")
+	}
 	if *gif {
-		p.AddTranscoder("image/gif", &tc.Gif{})
+		p.AddTranscoder("image/gif", &tc.Gif{Mode: *gifMode})
 	}
 	if *png {
 		p.AddTranscoder("image/png", &tc.Png{})
@@ -94,6 +104,13 @@ func main() {
 		}
 	}()
 
+	if *metricsListen != "" {
+		go func() {
+			if err := http.ListenAndServe(*metricsListen, p.MetricsHandler()); err != nil {
+				log.Printf("metrics listener failed: %v", err)
+			}
+		}()
+	}
 	log.Printf("compy listening on %s", *host)
 
 	var err error
