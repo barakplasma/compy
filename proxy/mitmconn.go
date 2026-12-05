@@ -4,14 +4,16 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
 type mitmConn struct {
 	w          FlushWriter
-	r          io.Reader
+	r          io.ReadCloser
 	remoteAddr addr
 	closed     chan struct{}
+	closeOnce sync.Once
 }
 
 type FlushWriter interface {
@@ -19,7 +21,7 @@ type FlushWriter interface {
 	http.Flusher
 }
 
-func newMitmConn(w FlushWriter, r io.Reader, remoteAddr string) *mitmConn {
+func newMitmConn(w FlushWriter, r io.ReadCloser, remoteAddr string) *mitmConn {
 	return &mitmConn{
 		w:          w,
 		r:          r,
@@ -39,7 +41,10 @@ func (c *mitmConn) Write(b []byte) (int, error) {
 }
 
 func (c *mitmConn) Close() error {
-	close(c.closed)
+	c.closeOnce.Do(func() {
+		_ = c.r.Close()
+		close(c.closed)
+	})
 	return nil
 }
 

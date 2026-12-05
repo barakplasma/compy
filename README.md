@@ -128,3 +128,49 @@ License
 -------
 
 ISC, see LICENSE
+
+### CONNECT passthrough, selective interception and observability
+
+When MITM is disabled, HTTPS CONNECT now tunnels encrypted bytes normally.
+When MITM is enabled, configure domains whose original TLS must be preserved:
+
+```sh
+compy -host :8443 -cert server.crt -key server.key -client-ca client-ca.crt \
+  -ca mitm-ca.crt -cakey mitm-ca.key \
+  -mitm-exclude chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com \
+  -metrics-listen 127.0.0.1:9090
+```
+
+Exclusions match the hostname and its subdomains, case-insensitively.
+By default, a failed upstream TLS probe falls back before the client handshake;
+a recognized client certificate rejection enables passthrough for the next
+CONNECT to that host and port for 15 minutes (bounded in-memory cache).
+The failed handshake itself cannot be replayed; the app must reconnect.
+Not all pinning failures emit a certificate alert, so prefer explicit exclusions.
+Set `-mitm-fallback=false` to disable learned/probe fallback; explicit
+exclusions still apply. mTLS/basic authentication is checked before tunneling.
+The fallback cache is shared by authenticated clients.
+
+Metrics are available at the separate listener's /metrics path. Keep it private.
+The byte metrics measure body transformations, not actual WAN savings, and
+exclude tunnels. URL logging is disabled by default; opt in with -log-urls only
+for debugging. TLS interception exposes plaintext to the proxy; never expose
+an unauthenticated proxy or distribute the MITM CA private key.
+
+### Home Kubernetes deployment (Israeli egress)
+
+Run the proxy on a node physically on the Israeli home network (not a cloud
+node). Build the image for the node architecture. Mount the server TLS key,
+client CA and MITM CA/key from Kubernetes Secrets read-only; use the flags
+above. Expose TCP 8443 using a NodePort or a TCP LoadBalancer, and forward a
+router port to that node if the ISP provides a reachable public address.
+Use a stable DNS hostname with a matching server certificate, and configure
+Exclave with that hostname. Do not terminate mTLS at an HTTP ingress.
+If the ISP uses CGNAT, use a public TCP relay over a private reverse tunnel
+from home; the relay must pass raw TLS through, and Compy at home must make
+the outbound connections. Android usually cannot run Exclave and another
+VPN simultaneously, so prefer a single Exclave connection.
+
+Keep metrics bound to loopback unless using a private cluster monitoring
+network and NetworkPolicy. Verify with an external IP check while on mobile
+data, and test rejected client certificates and excluded domains before use.

@@ -2,8 +2,8 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync/atomic"
@@ -19,6 +19,10 @@ var (
 	clientCA = flag.String("client-ca", "", "client CA path for mutual TLS")
 	ca       = flag.String("ca", "", "CA path")
 	caKey    = flag.String("cakey", "", "CA key path")
+	mitmExclude = flag.String("mitm-exclude", "", "comma-separated domains (including subdomains) to tunnel without MITM")
+	mitmFallback = flag.Bool("mitm-fallback", true, "tunnel after upstream probe failure or on retry after client certificate rejection")
+	metricsListen = flag.String("metrics-listen", "", "optional separate Prometheus listen address, e.g. 127.0.0.1:9090")
+	logURLs = flag.Bool("log-urls", false, "log full request URLs (may contain secrets)")
 	user     = flag.String("user", "", "proxy user name")
 	pass     = flag.String("pass", "", "proxy password")
 
@@ -34,6 +38,8 @@ func main() {
 	flag.Parse()
 
 	p := proxy.New(*host, *cert)
+	p.ConfigureMITM(*mitmExclude, *mitmFallback)
+	p.SetLogURLs(*logURLs)
 
 	if (*ca == "") != (*caKey == "") {
 		log.Fatalln("must specify both CA certificate and key")
@@ -48,7 +54,7 @@ func main() {
 
 	if *ca != "" {
 		if err := p.EnableMitm(*ca, *caKey); err != nil {
-			fmt.Println("not using mitm:", err)
+			log.Fatalln("cannot enable MITM:", err)
 		}
 	}
 
@@ -94,6 +100,13 @@ func main() {
 		}
 	}()
 
+	if *metricsListen != "" {
+		go func() {
+			if err := http.ListenAndServe(*metricsListen, p.MetricsHandler()); err != nil {
+				log.Printf("metrics listener failed: %v", err)
+			}
+		}()
+	}
 	log.Printf("compy listening on %s", *host)
 
 	var err error

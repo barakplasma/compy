@@ -9,11 +9,12 @@ import (
 	"io"
 	"io/ioutil"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type Proxy struct {
@@ -25,6 +26,16 @@ type Proxy struct {
 	pass        string
 	host        string
 	cert        string
+	mitmExclusions []string
+	autoFallback bool
+	fallbackMu sync.Mutex
+	fallbackHosts map[string]time.Time
+	logURLs bool
+	requests uint64
+	requestErrors uint64
+	mitmConnections uint64
+	tunnelConnections uint64
+	fallbackEvents uint64
 }
 
 type Transcoder interface {
@@ -37,6 +48,8 @@ func New(host string, cert string) *Proxy {
 		ml:          nil,
 		host:        host,
 		cert:        cert,
+		autoFallback: true,
+		fallbackHosts: make(map[string]time.Time),
 	}
 	return p
 }
@@ -65,7 +78,9 @@ func (p *Proxy) EnableMitm(ca, key string) error {
 	}
 
 	p.ml = newMitmListener(cf, config)
-	go http.Serve(p.ml, p)
+	go http.Serve(p.ml, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.serveHTTP(w, r, true)
+	}))
 	return nil
 }
 
@@ -103,9 +118,21 @@ func (p *Proxy) StartTLS(host, cert, key, clientCA string) error {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	log.Printf("serving request: %s", r.URL)
-	if err := p.handle(w, r); err != nil {
-		log.Printf("%s while serving request: %s", err, r.URL)
+	p.serveHTTP(w, r, false)
+}
+
+func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, authenticated bool) {
+	atomic.AddUint64(&p.requests, 1)
+	if p.logURLs {
+		log.Printf("serving request: %s", r.URL)
+	}
+	if err := p.handle(w, r, authenticated); err != nil {
+		atomic.AddUint64(&p.requestErrors, 1)
+		if p.logURLs {
+			log.Printf("%s while serving request: %s", err, r.URL)
+		} else {
+			log.Printf("proxy request failed (%T)", err)
+		}
 	}
 }
 
@@ -125,16 +152,16 @@ func (p *Proxy) checkHttpBasicAuth(auth string) bool {
 	return true
 }
 
-func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) error {
+func (p *Proxy) handle(w http.ResponseWriter, r *http.Request, authenticated bool) error {
 	// TODO: only HTTPS?
-	if p.user != "" {
+	if !authenticated && p.user != "" {
 		if !p.checkHttpBasicAuth(r.Header.Get("Proxy-Authorization")) {
 			w.Header().Set("Proxy-Authenticate", "Basic realm=\"Compy\"")
 			w.WriteHeader(http.StatusProxyAuthRequired)
 			return nil
 		}
-		r.Header.Del("Proxy-Authorization")
-	}
+		}
+	r.Header.Del("Proxy-Authorization")
 
 	if r.Method == "CONNECT" {
 		return p.handleConnect(w, r)
@@ -202,7 +229,7 @@ func (p *Proxy) handleLocalRequest(w http.ResponseWriter, r *http.Request) error
 
 func forward(r *http.Request) (*http.Response, error) {
 	if r.URL.Scheme == "" {
-		if r.TLS != nil && r.TLS.ServerName == r.Host {
+		if r.TLS != nil {
 			r.URL.Scheme = "https"
 		} else {
 			r.URL.Scheme = "http"
@@ -228,28 +255,3 @@ func (p *Proxy) proxyResponse(w *ResponseWriter, r *ResponseReader, headers http
 	return nil
 }
 
-func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) error {
-	if p.ml == nil {
-		return fmt.Errorf("CONNECT received but mitm is not enabled")
-	}
-	w.WriteHeader(http.StatusOK)
-	var conn net.Conn
-	if h, ok := w.(http.Hijacker); ok {
-		conn, _, _ = h.Hijack()
-	} else {
-		fw := w.(FlushWriter)
-		fw.Flush()
-		mconn := newMitmConn(fw, r.Body, r.RemoteAddr)
-		conn = mconn
-		defer func() {
-			<-mconn.closed
-		}()
-	}
-	sconn, err := p.ml.Serve(conn, r.Host)
-	if err != nil {
-		conn.Close()
-		return err
-	}
-	sconn.Close() // TODO: reuse this connection for https requests
-	return nil
-}
