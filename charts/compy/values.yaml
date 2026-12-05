@@ -1,0 +1,46 @@
+replicaCount: 1
+image:
+  repository: ghcr.io/barakplasma/compy
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# Mandatory existing secret: server.crt, server.key, client-ca.crt.
+# If MITM enabled, also mitm-ca.crt and mitm-ca.key.
+tls:
+  existingSecret: ""
+mitm:
+  enabled: false
+  fallback: true
+  exclude:
+    - chatgpt.com
+    - openai.com
+    - oaistatic.com
+    - oaiusercontent.com
+compression:
+  jpeg: 50
+  gif: true
+  png: true
+  brotli: 6
+  gzip: 6
+  minify: false
+logURLs: false
+service:
+  type: ClusterIP
+  port: 8443
+  nodePort: null
+  externalTrafficPolicy: Local
+  annotations: {}
+metrics:
+  enabled: true
+  # Loopback by default; use kubectl port-forward. Cluster scraping is opt-in.
+  expose: false
+  port: 9090
+nodeSelector: {}
+tolerations: []
+affinity: {}
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

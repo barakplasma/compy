@@ -1,0 +1,10 @@
+apiVersion: v2
+name: compy
+description: Authenticated HTTP(S) compression forward proxy with selective TLS interception
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/barakplasma/compy
+sources:
+  - https://github.com/barakplasma/compy
+keywords: [proxy, compression, mtls, webp]

@@ -191,3 +191,20 @@ Do not commit private keys. Test both amd64 and arm64 builds in CI.
 - [Web-Distortion](https://github.com/Web-Distortion/compy): content-type mismatch detection; avoid full body dumps, unchecked indexing and fatal exits.
 - [irmiller](https://github.com/irmiller/compy): experimental image/transcoding changes; do not wholesale merge.
 - [inferrna](https://github.com/inferrna/compy): no commits ahead of upstream master in the comparison.
+
+### Helm
+
+The preferred Kubernetes deployment is now [charts/compy](charts/compy),
+with an existing mTLS Secret, optional MITM, node selection and private
+metrics. A tag-triggered workflow builds AMD64/ARM64 images and publishes
+the Helm chart to GHCR as OCI. See the chart README for local and release
+installation commands. No release has been published by adding the workflow.
+
+### GIF behavior
+
+The existing GIF transcoder decodes only the first frame. It produces a static
+lossless WebP if the client advertises WebP or a static GIF otherwise.
+Use -gif=false to retain animations unchanged. The mumblepins fork uses
+gif2webp for animation preservation, but its named-pipe approach can hang and
+silently suppresses converter errors. Prefer bounded stdin/stdout conversion
+with a timeout, original-response fallback and animation tests in a follow-up.

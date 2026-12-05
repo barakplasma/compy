@@ -19,3 +19,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev g++
       - run: go test ./... -timeout 5m
       - run: docker build -t compy:ci .
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint charts/compy --set tls.existingSecret=ci-secret
+      - run: helm template compy charts/compy --set tls.existingSecret=ci-secret --set mitm.enabled=true --set service.type=NodePort --set service.nodePort=30443 --set metrics.expose=true
+      - run: helm package charts/compy
